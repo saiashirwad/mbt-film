@@ -95,11 +95,15 @@ test "frames align bottom-center and cursor follows the offset" {
 }
 
 ///|
-fn burst_reel(ticks : Int32) -> @Film.Reel {
-  let r = @Film.Reel::new(title="t")
+fn burst_reel(
+  ticks : Int32,
+  burst_frames~ : Int32 = 8,
+  fps~ : Int32 = 30,
+) -> @Film.Reel {
+  let r = @Film.Reel::new(title="t", burst_frames~)
   r.snap("start", tiny_png, hold=1.0, fade=0.5)
   for _ in 0..<ticks {
-    r.tick(tiny_png, fps=30)
+    r.tick(tiny_png, fps~)
   }
   r.snap("end", tiny_png, hold=1.0, fade=0.5)
   r
@@ -209,4 +213,25 @@ test "pixel_extent scales points and rounds up" {
   assert_eq(@Film.pixel_extent(100.25, 2.0), 201L)
   assert_eq(@Film.pixel_extent(333.3333333, 3.0), 1000L)
   assert_eq(@Film.pixel_extent(0.0, 2.0), 1L)
+}
+
+///|
+test "burst cap is configurable and keeps the burst's real duration" {
+  // 12 frames kept, 2s burst: 1s + 2s + 1.5s + 0.5s wrap = 5s
+  let svg = burst_reel(60, burst_frames=12).to_svg()
+  inspect(count_images(svg), content="14")
+  inspect(svg.contains("animation:a0 5s linear infinite"), content="true")
+  // a cap of 1 keeps a single sample holding the whole burst
+  inspect(count_images(burst_reel(60, burst_frames=1).to_svg()), content="3")
+  // a cap below 1 is clamped to 1
+  inspect(count_images(burst_reel(60, burst_frames=0).to_svg()), content="3")
+}
+
+///|
+test "tick length follows fps, and the burst cap does not change it" {
+  let r = burst_reel(60, fps=60)
+  assert_true((r.frames[1].hold - 1.0 / 60.0).abs() < 1.0e-9)
+  // 1s + 60 ticks at 60 fps (1s) + 1s = 3s of video: 180 frames at 60 fps
+  let n = r.video_frames(60).fold(init=0, fn(a, p) { a + p.1 })
+  inspect(n, content="180")
 }

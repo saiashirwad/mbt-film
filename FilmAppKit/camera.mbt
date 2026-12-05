@@ -6,6 +6,8 @@ pub suberror FilmError {
   ActionFailed(String)
   FfmpegNotFound
   EncodeFailed(String)
+  /// An invalid setting: the environment variable (or field) and why.
+  BadOption(String, String)
 }
 
 ///|
@@ -19,6 +21,7 @@ pub impl Show for FilmError with fn output(self, logger) {
         "ffmpeg not found: install it (brew install ffmpeg) or set FFMPEG=/path/to/ffmpeg",
       )
     EncodeFailed(why) => logger.write_string("mp4 encode failed: \{why}")
+    BadOption(name, why) => logger.write_string("invalid \{name}: \{why}")
   }
 }
 
@@ -27,25 +30,30 @@ pub impl Show for FilmError with fn output(self, logger) {
 /// separate from the real UI: it only moves when you tell it to.
 pub struct Camera {
   priv surface : @UiAppKit.AppKitSurface
-  priv scale : Double
+  priv options : Options
   priv reel : @Film.Reel
   priv mut cursor : (Double, Double)?
   priv mut pending_click : Bool
 }
 
 ///|
-/// Frames are rendered at `scale` pixels per point (2.0 = Retina), whatever
-/// the display's backing scale is, so a recording made on a 1x machine (such
-/// as a CI runner) is as sharp as one made on a Retina Mac.
+/// Frames are rendered at `options.scale` pixels per point (2.0 = Retina),
+/// whatever the display's backing scale is, so a recording made on a 1x
+/// machine (such as a CI runner) is as sharp as one made on a Retina Mac.
+/// Apps that want env overrides pass `Options::from_env()` themselves.
 pub fn Camera::new(
   surface : @UiAppKit.AppKitSurface,
   title~ : String,
-  scale~ : Double = 2.0,
+  options~ : Options = Options::default(),
 ) -> Camera {
   {
     surface,
-    scale,
-    reel: @Film.Reel::new(title~, scale~),
+    options,
+    reel: @Film.Reel::new(
+      title~,
+      scale=options.scale,
+      burst_frames=options.svg_burst_frames,
+    ),
     cursor: None,
     pending_click: false,
   }
@@ -104,7 +112,7 @@ pub fn Camera::snap(
   hold~ : Double = 1.5,
   fade~ : Double = 0.35,
 ) -> Unit raise {
-  let png = capture_png(self.surface, self.scale)
+  let png = capture_png(self.surface, self.options.scale)
   if png.length() == 0 {
     raise CaptureFailed(name)
   }
@@ -122,16 +130,62 @@ pub fn Camera::snap(
 
 ///|
 /// Capture one frame on a fake clock: it lasts `1/fps` seconds in the
-/// output, however long the capture really took. Call it in a loop (step the
-/// UI, `flush`, `tick`) to record a smooth burst; ticks use the current cursor.
-pub fn Camera::tick(self : Camera, fps~ : Int32 = 30) -> Unit raise {
-  let png = capture_png(self.surface, self.scale)
+/// output, however long the capture really took. `fps` defaults to
+/// `options.fps`. Call it in a loop (step the UI, `flush`, `tick`) to record
+/// a smooth burst, or use `burst`. Ticks use the current cursor.
+pub fn Camera::tick(self : Camera, fps? : Int32) -> Unit raise {
+  let fps = match fps {
+    Some(f) => f
+    None => self.options.fps
+  }
+  let png = capture_png(self.surface, self.options.scale)
   if png.length() == 0 {
     raise CaptureFailed("tick")
   }
   match self.cursor {
     Some(c) => self.reel.tick(png, fps~, cursor=c)
     None => self.reel.tick(png, fps~)
+  }
+}
+
+///|
+/// Video frame rate (`options.fps`).
+pub fn Camera::fps(self : Camera) -> Int32 {
+  self.options.fps
+}
+
+///|
+pub fn Camera::options(self : Camera) -> Options {
+  self.options
+}
+
+///|
+/// Record `seconds` of simulated time for an app whose state advances at its
+/// own rate, independent of the video fps. For each of the
+/// `round(seconds * fps)` video frames, `step(i)` runs once per state update
+/// that has come due (`step_hz` per second of simulated time; `i` counts
+/// from 0), then `render()` shows the state and one tick is captured. At 30 Hz
+/// state and 60 fps video, every state step is shown for two frames; the
+/// recording length is `seconds` whatever the fps.
+pub fn Camera::burst(
+  self : Camera,
+  seconds : Double,
+  step_hz : Double,
+  step : (Int32) -> Unit raise,
+  render : () -> Unit raise,
+) -> Unit raise {
+  let fps = self.options.fps.to_double()
+  let frames = (seconds * fps + 0.5).floor().to_int()
+  let mut done = 0
+  for f in 0..<frames {
+    // steps due by the end of frame f (epsilon: 4.4 * 30 must not be 131.99)
+    let due = ((f + 1).to_double() * step_hz / fps + 1.0e-6).floor().to_int()
+    while done < due {
+      step(done)
+      done += 1
+    }
+    render()
+    self.tick()
   }
 }
 
@@ -147,15 +201,14 @@ pub fn Camera::to_svg(self : Camera) -> String {
 
 ///|
 /// Encode the reel as H.264 MP4 with ffmpeg (found via `$FFMPEG`, Homebrew
-/// paths, then `$PATH`). Key frames are held, ticks play at `fps`, and every
-/// frame is bottom-center padded onto a `bg` canvas like the SVG. Crossfades
-/// and the drawn cursor are not rendered in video.
-pub fn Camera::to_mp4(
-  self : Camera,
-  path : String,
-  fps~ : Int32 = 30,
-  bg~ : String = "black",
-) -> Unit raise {
+/// paths, then `$PATH`). Key frames are held, ticks play at `options.fps`, and
+/// every frame is bottom-center padded onto an `options.mp4_bg` canvas like
+/// the SVG; `options.mp4_crf` sets quality. Crossfades and the drawn cursor are
+/// not rendered in video.
+pub fn Camera::to_mp4(self : Camera, path : String) -> Unit raise {
+  let fps = self.options.fps
+  let bg = self.options.mp4_bg
+  let crf = self.options.mp4_crf
   guard find_ffmpeg() is Some(ffmpeg) else { raise FfmpegNotFound }
   let reel = self.reel
   let schedule = reel.video_frames(fps)
@@ -177,7 +230,29 @@ pub fn Camera::to_mp4(
     _ => raise EncodeFailed("cannot create \{dir}")
   }
   defer remove_quietly(fm, dir)
-  encode(fm, ffmpeg, dir, path, schedule, reel, fps, w, h, bg)
+  encode(fm, ffmpeg, dir, path, schedule, reel, fps, w, h, bg, crf)
+}
+
+///|
+/// Write `base.svg` and/or `base.mp4` as `options.svg` / `options.mp4`
+/// select, returning the paths written. ffmpeg is only needed (and looked
+/// for) when mp4 is on.
+pub fn Camera::write(self : Camera, base : String) -> Array[String] raise {
+  let written = []
+  if self.options.svg {
+    let path = "\{base}.svg"
+    let data = @Foundation.NSData::from_bytes(@utf8.encode(self.reel.to_svg()))
+    if !data.write_to_file(path) {
+      raise ActionFailed("write \{path}")
+    }
+    written.push(path)
+  }
+  if self.options.mp4 {
+    let path = "\{base}.mp4"
+    self.to_mp4(path)
+    written.push(path)
+  }
+  written
 }
 
 ///|
@@ -199,6 +274,7 @@ fn encode(
   w : Int32,
   h : Int32,
   bg : String,
+  crf : Int32,
 ) -> Unit raise {
   let mut seq = 0
   for entry in schedule {
@@ -235,7 +311,7 @@ fn encode(
     "-preset",
     "medium",
     "-crf",
-    "20",
+    crf.to_string(),
     "-movflags",
     "+faststart",
     path,

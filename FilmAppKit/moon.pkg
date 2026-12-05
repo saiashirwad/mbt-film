@@ -1,4 +1,6 @@
 import {
+  "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
   "saiashirwad/film/Film",
   "opraying/ui-native/UiAppKit",
   "opraying/objc2/Foundation",

@@ -3,10 +3,10 @@ description: Publish a film SVG (and optional MP4) to a previews branch and keep
 
 inputs:
   svg:
-    description: Path to the SVG.
-    required: true
+    description: Path to the SVG (optional; skipped when empty or the file does not exist, e.g. FILM_FORMATS=mp4).
+    default: ""
   mp4:
-    description: Path to the MP4 (optional).
+    description: Path to the MP4 (optional; skipped when empty or the file does not exist, e.g. FILM_FORMATS=svg).
     default: ""
   branch:
     description: Branch that stores previews.
@@ -15,8 +15,8 @@ inputs:
     description: Heading of the PR comment.
     default: Film preview
   sharp-min:
-    description: Minimum pixels per displayed point for every frame in the SVG.
-    default: "2"
+    description: "Minimum pixels per displayed point for every frame in the SVG. Empty means the FILM_SCALE env var if set, else 2."
+    default: ""
   sharp-mode:
     description: "fail (job fails when below sharp-min, after commenting), warn, or off."
     default: fail
@@ -32,12 +32,18 @@ runs:
   steps:
     - name: Sharpness check
       id: sharp
-      if: inputs.sharp-mode != 'off'
+      if: inputs.sharp-mode != 'off' && inputs.svg != ''
       shell: bash
       env:
         SVG: ${{ inputs.svg }}
         MIN: ${{ inputs.sharp-min }}
       run: |
+        if [ ! -f "$SVG" ]; then
+          echo "no SVG at $SVG: skipping sharpness check"
+          echo "rc=0" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        MIN=${MIN:-${FILM_SCALE:-2}}
         rc=0
         line=$(moon run - -- "$SVG" --min "$MIN" < "$GITHUB_ACTION_PATH/../../../scripts/check_sharp.mbtx" | tail -1) || rc=$?
         echo "$line"
@@ -50,6 +56,7 @@ runs:
         path: |
           ${{ inputs.svg }}
           ${{ inputs.mp4 }}
+        if-no-files-found: error
 
     - name: Publish and comment
       if: github.event_name == 'pull_request'
@@ -71,6 +78,12 @@ runs:
           echo "PR from a fork: read-only token, skipping publish and comment."
           exit 0
         fi
+        [ -f "$SVG" ] || SVG=""
+        [ -f "$MP4" ] || MP4=""
+        if [ -z "$SVG" ] && [ -z "$MP4" ]; then
+          echo "::error::Neither the SVG nor the MP4 exists: nothing to publish."
+          exit 1
+        fi
         short=${SHA:0:7}
         dir="pr-$PR/$short"
         pub="$RUNNER_TEMP/pub"
@@ -84,7 +97,7 @@ runs:
           git -C "$pub" remote add origin "$url"
         fi
         mkdir -p "$pub/$dir"
-        cp "$SVG" "$pub/$dir/preview.svg"
+        [ -n "$SVG" ] && cp "$SVG" "$pub/$dir/preview.svg"
         [ -n "$MP4" ] && cp "$MP4" "$pub/$dir/preview.mp4"
         cd "$pub"
         git config user.name "github-actions[bot]"
@@ -100,8 +113,7 @@ runs:
           echo "<!-- film-preview:$TITLE -->"
           echo "### $TITLE"
           echo
-          echo "![$TITLE]($base/preview.svg?sanitize=true)"
-          echo
+          [ -n "$SVG" ] && { echo "![$TITLE]($base/preview.svg?sanitize=true)"; echo; }
           links="commit \`$short\` | [workflow run]($RUN_URL)"
           [ -n "$MP4" ] && links="[Download MP4](https://github.com/$REPO/raw/$BRANCH/$dir/preview.mp4) | $links"
           echo "$links"
@@ -116,7 +128,7 @@ runs:
         fi
 
     - name: Enforce sharpness
-      if: inputs.sharp-mode == 'fail' && steps.sharp.outputs.rc != '0'
+      if: inputs.sharp-mode == 'fail' && steps.sharp.outputs.rc != '0' && steps.sharp.outputs.rc != ''
       shell: bash
       run: |
         echo "::error::Frames are below the required sharpness: ${{ steps.sharp.outputs.line }}"

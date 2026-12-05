@@ -15,6 +15,7 @@ pub suberror FilmError {
   ActionFailed(String)
   FfmpegNotFound
   EncodeFailed(String)
+  BadOption(String, String)
 }
 pub impl Show for FilmError
 
@@ -22,16 +23,33 @@ pub impl Show for FilmError
 pub struct Camera {
   // private fields
 }
+pub fn Camera::burst(Self, Double, Double, (Int32) -> Unit raise, () -> Unit raise) -> Unit raise
 pub fn Camera::click(Self, String) -> Unit raise
+pub fn Camera::fps(Self) -> Int32
 pub fn Camera::hide_cursor(Self) -> Unit
-pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String, scale? : Double) -> Self
+pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String, options? : Options) -> Self
+pub fn Camera::options(Self) -> Options
 pub fn Camera::point_at(Self, String, click? : Bool) -> Unit raise
 pub fn Camera::reel(Self) -> @Film.Reel
 pub fn Camera::snap(Self, String, hold? : Double, fade? : Double) -> Unit raise
 pub fn Camera::tick(Self, fps? : Int32) -> Unit raise
-pub fn Camera::to_mp4(Self, String, fps? : Int32, bg? : String) -> Unit raise
+pub fn Camera::to_mp4(Self, String) -> Unit raise
 pub fn Camera::to_svg(Self) -> String
 pub fn Camera::type_(Self, String, String) -> Unit raise
+pub fn Camera::write(Self, String) -> Array[String] raise
+
+pub(all) struct Options {
+  fps : Int32
+  scale : Double
+  svg_burst_frames : Int32
+  svg : Bool
+  mp4 : Bool
+  mp4_bg : String
+  mp4_crf : Int32
+}
+pub fn Options::default() -> Self
+pub fn Options::from_env() -> Self raise FilmError
+pub fn Options::from_lookup((String) -> String?) -> Self raise FilmError
 
 // Type aliases
 

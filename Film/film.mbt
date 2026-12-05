@@ -18,12 +18,27 @@ pub(all) struct Frame {
 pub struct Reel {
   title : String
   scale : Double
+  /// Most frames of one burst kept in the SVG (video keeps all ticks).
+  burst_frames : Int32
   frames : Array[Frame]
 }
 
 ///|
-pub fn Reel::new(title~ : String, scale~ : Double = 2.0) -> Reel {
-  { title, scale, frames: [], }
+pub fn Reel::new(
+  title~ : String,
+  scale~ : Double = 2.0,
+  burst_frames~ : Int32 = 8,
+) -> Reel {
+  {
+    title,
+    scale,
+    burst_frames: if burst_frames < 1 {
+      1
+    } else {
+      burst_frames
+    },
+    frames: [],
+  }
 }
 
 ///|
@@ -48,7 +63,7 @@ pub fn Reel::snap(
 
 ///|
 /// Append one fake-clock tick lasting `1/fps` seconds, with no crossfade.
-/// Consecutive ticks form a burst: the SVG shows at most `BURST_SVG_FRAMES`
+/// Consecutive ticks form a burst: the SVG shows at most `burst_frames`
 /// evenly spaced samples of it (hard cuts) over the burst's real duration,
 /// while video output keeps every tick.
 pub fn Reel::tick(
@@ -70,14 +85,10 @@ pub fn Reel::tick(
 }
 
 ///|
-/// At most this many frames of one burst are kept in the SVG.
-pub const BURST_SVG_FRAMES : Int32 = 8
-
-///|
 /// Frames as the SVG draws them: key frames unchanged; each burst replaced by
-/// up to `BURST_SVG_FRAMES` evenly spaced ticks whose holds add up to the
+/// up to `burst_frames` evenly spaced ticks whose holds add up to the
 /// burst's real duration.
-fn svg_frames(frames : Array[Frame]) -> Array[Frame] {
+fn svg_frames(frames : Array[Frame], burst_frames : Int32) -> Array[Frame] {
   let out : Array[Frame] = []
   let mut i = 0
   while i < frames.length() {
@@ -93,7 +104,7 @@ fn svg_frames(frames : Array[Frame]) -> Array[Frame] {
       j += 1
     }
     let n = j - i
-    let k = if n < BURST_SVG_FRAMES { n } else { BURST_SVG_FRAMES }
+    let k = if n < burst_frames { n } else { burst_frames }
     for s in 0..<k {
       out.push({ ..frames[i + s * n / k], hold: total / k.to_double(), })
     }
@@ -378,7 +389,7 @@ fn ring_keyframes(tl : Timeline, clicks : Array[Int32]) -> String {
 /// Render the reel. Frames are bottom-center aligned on a canvas big enough
 /// for the largest one; the cursor is a vector arrow gliding between targets.
 pub fn Reel::to_svg(self : Reel) -> String {
-  let frames = svg_frames(self.frames)
+  let frames = svg_frames(self.frames, self.burst_frames)
   let n = frames.length()
   let sizes : Array[(Double, Double)] = frames.map(f => {
     let (pw, ph) = match png_size(f.png) {

@@ -2,8 +2,6 @@
 package "saiashirwad/film/Film"
 
 // Values
-pub const BURST_SVG_FRAMES : Int32 = 8
-
 pub fn pixel_extent(Double, Double) -> Int64
 
 pub fn png_size(Bytes) -> (Int32, Int32)?
@@ -24,9 +22,10 @@ pub(all) struct Frame {
 pub struct Reel {
   title : String
   scale : Double
+  burst_frames : Int32
   frames : Array[Frame]
 }
-pub fn Reel::new(title~ : String, scale? : Double) -> Self
+pub fn Reel::new(title~ : String, scale? : Double, burst_frames? : Int32) -> Self
 pub fn Reel::push(Self, Frame) -> Unit
 pub fn Reel::snap(Self, String, Bytes, hold? : Double, fade? : Double, cursor? : (Double, Double), click? : Bool) -> Unit
 pub fn Reel::tick(Self, Bytes, fps? : Int32, cursor? : (Double, Double)) -> Unit
