@@ -1,0 +1,34 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "saiashirwad/film/FilmAppKit"
+
+import {
+  "opraying/ui-native/UiAppKit",
+  "saiashirwad/film/Film",
+}
+
+// Values
+
+// Errors
+pub suberror FilmError {
+  NoView(String)
+  CaptureFailed(String)
+  ActionFailed(String)
+}
+pub impl Show for FilmError
+
+// Types and methods
+pub struct Camera {
+  // private fields
+}
+pub fn Camera::click(Self, String) -> Unit raise
+pub fn Camera::hide_cursor(Self) -> Unit
+pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String) -> Self
+pub fn Camera::point_at(Self, String, click? : Bool) -> Unit raise
+pub fn Camera::reel(Self) -> @Film.Reel
+pub fn Camera::snap(Self, String, hold? : Double, fade? : Double) -> Unit raise
+pub fn Camera::to_svg(Self) -> String
+pub fn Camera::type_(Self, String, String) -> Unit raise
+
+// Type aliases
+
+// Traits

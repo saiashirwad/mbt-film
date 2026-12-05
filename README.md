@@ -1,0 +1,53 @@
+# mbt-film
+
+Record native MoonBit UI into a looping, script-free animated SVG, so a README can show the real app.
+
+- `Film` (native + js): pure. Turns PNG frames into an animated SVG with crossfades, a cursor and click rings.
+- `FilmAppKit` (native only): `Camera` drives an `opraying/ui-native` `AppKitSurface`, captures it in memory and builds the reel.
+
+## Example
+
+```moonbit
+let cam = @FilmAppKit.Camera::new(panels.card_surface(), title="Sendpoint: note, dictate, paste")
+
+panels.render(empty_card)
+panels.flush()
+cam.point_at("stack-pill-1")
+cam.snap("Empty card", hold=1.4)
+
+panels.render(typed_card)
+panels.flush()
+cam.point_at("note-editor", click=true)
+cam.snap("Typing a note", hold=1.8)
+
+cam.hide_cursor()
+cam.snap("Done")
+write_file("docs/demo.svg", cam.to_svg())
+```
+
+Scale is read from the window's backing scale. A click flag applies to the next `snap` only.
+
+## API
+
+`Film`
+- `Reel::new(title~, scale?=2.0)`, `Reel::push(Frame)`, `Reel::snap(name, png, hold?, fade?, cursor?, click?)`, `Reel::to_svg()`
+- `Frame { name, png, hold, fade, cursor, click }`, `png_size(Bytes)`
+
+`FilmAppKit`
+- `Camera::new(surface, title~)`
+- `Camera::point_at(testid, click?=false)`: move the drawn cursor only
+- `Camera::click(testid)`, `Camera::type_(testid, text)`: act on the real UI
+- `Camera::hide_cursor()`, `Camera::snap(name, hold?=1.5, fade?=0.35)`
+- `Camera::reel()`, `Camera::to_svg()`
+- `FilmError`: `NoView`, `CaptureFailed`, `ActionFailed`
+
+## Building
+
+`opraying/ui-native` and `opraying/objc2` are not on mooncakes, so `moon check` in this repo alone cannot resolve `FilmAppKit`.
+Use it from a workspace that provides them (as Sendpoint does via `moon.work` and `vendor/`).
+`Film` has no such dependencies; to test it standalone, remove the `import` block from `moon.mod`
+and run `moon test -p saiashirwad/film/Film`.
+
+## License
+
+Apache-2.0

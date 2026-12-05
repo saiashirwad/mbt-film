@@ -1,0 +1,31 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "saiashirwad/film/Film"
+
+// Values
+pub fn png_size(Bytes) -> (Int32, Int32)?
+
+// Errors
+
+// Types and methods
+pub(all) struct Frame {
+  name : String
+  png : Bytes
+  hold : Double
+  fade : Double
+  cursor : (Double, Double)?
+  click : Bool
+}
+
+pub struct Reel {
+  title : String
+  scale : Double
+  frames : Array[Frame]
+}
+pub fn Reel::new(title~ : String, scale? : Double) -> Self
+pub fn Reel::push(Self, Frame) -> Unit
+pub fn Reel::snap(Self, String, Bytes, hold? : Double, fade? : Double, cursor? : (Double, Double), click? : Bool) -> Unit
+pub fn Reel::to_svg(Self) -> String
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,8 @@
+import {
+  "saiashirwad/film/Film",
+  "opraying/ui-native/UiAppKit",
+  "opraying/objc2/Foundation",
+  "opraying/objc2/AppKit",
+}
+
+supported_targets = "native"
