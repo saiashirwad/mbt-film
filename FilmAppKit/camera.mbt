@@ -27,20 +27,24 @@ pub impl Show for FilmError with fn output(self, logger) {
 /// separate from the real UI: it only moves when you tell it to.
 pub struct Camera {
   priv surface : @UiAppKit.AppKitSurface
+  priv scale : Double
   priv reel : @Film.Reel
   priv mut cursor : (Double, Double)?
   priv mut pending_click : Bool
 }
 
 ///|
-/// The reel scale is read from the surface's window backing scale.
+/// Frames are rendered at `scale` pixels per point (2.0 = Retina), whatever
+/// the display's backing scale is, so a recording made on a 1x machine (such
+/// as a CI runner) is as sharp as one made on a Retina Mac.
 pub fn Camera::new(
   surface : @UiAppKit.AppKitSurface,
   title~ : String,
+  scale~ : Double = 2.0,
 ) -> Camera {
-  let scale = surface.window().backing_scale_factor()
   {
     surface,
+    scale,
     reel: @Film.Reel::new(title~, scale~),
     cursor: None,
     pending_click: false,
@@ -100,7 +104,7 @@ pub fn Camera::snap(
   hold~ : Double = 1.5,
   fade~ : Double = 0.35,
 ) -> Unit raise {
-  let png = capture_png(self.surface)
+  let png = capture_png(self.surface, self.scale)
   if png.length() == 0 {
     raise CaptureFailed(name)
   }
@@ -121,7 +125,7 @@ pub fn Camera::snap(
 /// output, however long the capture really took. Call it in a loop (step the
 /// UI, `flush`, `tick`) to record a smooth burst; ticks use the current cursor.
 pub fn Camera::tick(self : Camera, fps~ : Int32 = 30) -> Unit raise {
-  let png = capture_png(self.surface)
+  let png = capture_png(self.surface, self.scale)
   if png.length() == 0 {
     raise CaptureFailed("tick")
   }
@@ -283,17 +287,35 @@ fn find_ffmpeg() -> String? {
 }
 
 ///|
-fn capture_png(surface : @UiAppKit.AppKitSurface) -> Bytes {
+/// Render the window content into a bitmap of `scale` pixels per point and
+/// encode it as PNG. The bitmap is allocated here instead of asking the view
+/// for one, because the view would size it by the window's backing scale.
+fn capture_png(surface : @UiAppKit.AppKitSurface, scale : Double) -> Bytes {
   guard surface.window().content_view() is Some(content) else { return b"" }
   content.layout_subtree_if_needed()
   let bounds = content.bounds()
   if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
     return b""
   }
-  guard content.bitmap_image_rep_for_caching_display_in_rect(bounds)
+  guard @AppKit.ns_device_rgb_color_space() is Some(rgb) else { return b"" }
+  guard @AppKit.NSBitmapImageRep::new_with_bitmap_data_planes(
+      b"", // NULL: AppKit allocates the pixels
+      pixels_wide=@Film.pixel_extent(bounds.size.width, scale),
+      pixels_high=@Film.pixel_extent(bounds.size.height, scale),
+      bits_per_sample=8L,
+      samples_per_pixel=4L,
+      has_alpha=true,
+      is_planar=false,
+      color_space_name=rgb,
+      bytes_per_row=0L,
+      bits_per_pixel=0L,
+    )
     is Some(rep) else {
     return b""
   }
+  // Size in points: drawing into the rep is scaled by pixels / size.
+  rep.as_nsimagerep().set_size(bounds.size)
+  sharpen_layers(content, scale)
   content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
   match
     rep.representation_using_type(
@@ -302,6 +324,36 @@ fn capture_png(surface : @UiAppKit.AppKitSurface) -> Bytes {
     ) {
     Some(data) => data.to_bytes()
     None => b""
+  }
+}
+
+///|
+/// Layer-backed views keep their contents as bitmaps rasterized at the
+/// layer's `contentsScale` (the window's backing scale, 1.0 on a CI runner).
+/// Captures composite those bitmaps, so without this they would be upscaled.
+/// Raise every layer under `view` to `scale` and redraw it. Only layers whose
+/// scale differs are touched, so repeated captures stay cheap. The scale is
+/// left raised: the window is only used for recording.
+fn sharpen_layers(view : @AppKit.NSView, scale : Double) -> Unit {
+  if view.layer() is Some(layer) {
+    sharpen_layer(layer, scale)
+  }
+  for sub in view.subviews().iter() {
+    sharpen_layers(sub, scale)
+  }
+}
+
+///|
+fn sharpen_layer(layer : @QuartzCore.CALayer, scale : Double) -> Unit {
+  if layer.contents_scale() != scale {
+    layer.set_contents_scale(scale)
+    layer.set_needs_display()
+    layer.display_if_needed()
+  }
+  if layer.sublayers() is Some(subs) {
+    for sub in subs.iter() {
+      sharpen_layer(sub, scale)
+    }
   }
 }
 

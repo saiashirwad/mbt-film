@@ -200,3 +200,13 @@ test "video_size is the largest frame rounded up to even" {
   r2.snap("o", odd)
   assert_true(r2.video_size() == (258, 102))
 }
+
+///|
+test "pixel_extent scales points and rounds up" {
+  assert_eq(@Film.pixel_extent(920.0, 2.0), 1840L)
+  assert_eq(@Film.pixel_extent(920.0, 3.0), 2760L)
+  assert_eq(@Film.pixel_extent(100.5, 2.0), 201L)
+  assert_eq(@Film.pixel_extent(100.25, 2.0), 201L)
+  assert_eq(@Film.pixel_extent(333.3333333, 3.0), 1000L)
+  assert_eq(@Film.pixel_extent(0.0, 2.0), 1L)
+}

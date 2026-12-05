@@ -24,7 +24,7 @@ pub struct Camera {
 }
 pub fn Camera::click(Self, String) -> Unit raise
 pub fn Camera::hide_cursor(Self) -> Unit
-pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String) -> Self
+pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String, scale? : Double) -> Self
 pub fn Camera::point_at(Self, String, click? : Bool) -> Unit raise
 pub fn Camera::reel(Self) -> @Film.Reel
 pub fn Camera::snap(Self, String, hold? : Double, fade? : Double) -> Unit raise

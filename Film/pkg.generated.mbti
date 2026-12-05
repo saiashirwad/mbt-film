@@ -4,6 +4,8 @@ package "saiashirwad/film/Film"
 // Values
 pub const BURST_SVG_FRAMES : Int32 = 8
 
+pub fn pixel_extent(Double, Double) -> Int64
+
 pub fn png_size(Bytes) -> (Int32, Int32)?
 
 // Errors

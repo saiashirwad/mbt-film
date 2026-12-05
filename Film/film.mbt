@@ -472,3 +472,15 @@ pub fn Reel::to_svg(self : Reel) -> String {
   out.write_string("</svg>\n")
   out.to_string()
 }
+
+///|
+/// Pixels needed to cover `points` at `scale` pixels per point, rounded up
+/// (a tiny tolerance keeps 920.0 * 2.0 from becoming 1841 on float noise).
+pub fn pixel_extent(points : Double, scale : Double) -> Int64 {
+  let px = (points * scale - 1.0e-6).ceil()
+  if px < 1.0 {
+    1L
+  } else {
+    px.to_int64()
+  }
+}

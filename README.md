@@ -25,7 +25,7 @@ cam.snap("Done")
 write_file("docs/demo.svg", cam.to_svg())
 ```
 
-Scale is read from the window's backing scale. A click flag applies to the next `snap` only.
+Frames are rendered at `scale` pixels per point (default 2.0), independent of the display, so recordings made on a 1x CI runner are as sharp as on a Retina Mac. Pass `scale=3.0` for extra-crisp frames. A click flag applies to the next `snap` only.
 
 ### Smooth motion: `tick` and MP4
 
@@ -51,10 +51,10 @@ cam.to_mp4("docs/demo.mp4")
 - `Reel::new(title~, scale?=2.0)`, `Reel::push(Frame)`, `Reel::snap(name, png, hold?, fade?, cursor?, click?)`, `Reel::to_svg()`
 - `Reel::tick(png, fps?=30, cursor?)`: fake-clock frame of `1/fps` s, no fade; consecutive ticks form a burst (`BURST_SVG_FRAMES = 8` kept in the SVG)
 - `Reel::video_frames(fps)`: `(frame index, repeat count)` schedule for constant-fps video; `Reel::video_size()`: canvas in pixels, even
-- `Frame { name, png, hold, fade, cursor, click, tick }`, `png_size(Bytes)`
+- `Frame { name, png, hold, fade, cursor, click, tick }`, `png_size(Bytes)`, `pixel_extent(points, scale)`
 
 `FilmAppKit`
-- `Camera::new(surface, title~)`
+- `Camera::new(surface, title~, scale?=2.0)`: `scale` is pixels per point of every captured frame
 - `Camera::point_at(testid, click?=false)`: move the drawn cursor only
 - `Camera::click(testid)`, `Camera::type_(testid, text)`: act on the real UI
 - `Camera::hide_cursor()`, `Camera::snap(name, hold?=1.5, fade?=0.35)`
