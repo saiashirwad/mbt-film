@@ -187,13 +187,18 @@ pub fn Camera::snap(
 /// Capture one frame on a fake clock: it lasts `1/fps` seconds in the
 /// output, however long the capture really took. `fps` defaults to
 /// `options.fps`. Call it in a loop (step the UI, `flush`, `tick`) to record
-/// a smooth burst, or use `burst`. Ticks use the current cursor.
-pub fn Camera::tick(self : Camera, fps? : Int32) -> Unit raise {
+/// a smooth burst, or use `burst`. Ticks use the current cursor, with a click
+/// ring when `click` is true.
+pub fn Camera::tick(
+  self : Camera,
+  fps? : Int32,
+  click~ : Bool = false,
+) -> Unit raise {
   let fps = match fps {
     Some(f) => f
     None => self.options.fps
   }
-  let png = (self.capture)(self.options.scale, self.cursor, false)
+  let png = (self.capture)(self.options.scale, self.cursor, click)
   if png.length() == 0 {
     raise CaptureFailed("tick")
   }
