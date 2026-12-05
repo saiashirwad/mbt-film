@@ -34,6 +34,7 @@ ignore(cam.write("docs/demo")) // writes docs/demo.webp and docs/demo.mp4 by def
 ## API (`FilmAppKit`)
 
 - `Camera::new(surface, title~, options?)`
+- `Camera::from_renderer(size~, draw, title~, options?)`: record any renderer (e.g. a Core Animation layer tree) instead of an `AppKitSurface`. `draw(rep)` paints each frame into an `NSBitmapImageRep` of `size * scale` pixels; use `point_xy` for the cursor.
 - `Camera::point_at(testid, click?=false)`, `Camera::point_xy(x, y, click?=false)`, `Camera::hide_cursor()`
 - `Camera::click(testid)`, `Camera::type_(testid, text)`
 - `Camera::snap(name, hold?=1.5, fade?=0.35)`, `Camera::tick(fps?)`, `Camera::burst(seconds, step_hz, step, render)`

@@ -2,6 +2,7 @@
 package "saiashirwad/film/FilmAppKit"
 
 import {
+  "opraying/objc2/AppKit",
   "opraying/ui-native/UiAppKit",
   "saiashirwad/film/Film",
 }
@@ -26,6 +27,7 @@ pub struct Camera {
 pub fn Camera::burst(Self, Double, Double, (Int32) -> Unit raise, () -> Unit raise) -> Unit raise
 pub fn Camera::click(Self, String) -> Unit raise
 pub fn Camera::fps(Self) -> Int32
+pub fn Camera::from_renderer(size~ : (Double, Double), (@AppKit.NSBitmapImageRep) -> Unit raise, title~ : String, options? : Options) -> Self
 pub fn Camera::hide_cursor(Self) -> Unit
 pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String, options? : Options) -> Self
 pub fn Camera::options(Self) -> Options
