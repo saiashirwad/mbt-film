@@ -13,10 +13,14 @@ pub(all) struct Options {
   svg : Bool
   /// Write `BASE.mp4` in `Camera::write` (needs ffmpeg).
   mp4 : Bool
+  /// Write `BASE.webp` in `Camera::write` (needs img2webp or ffmpeg libwebp_anim).
+  webp : Bool
   /// ffmpeg colour for the canvas padding behind smaller frames.
   mp4_bg : String
   /// x264 constant rate factor: 0 lossless .. 51 worst; lower is sharper.
   mp4_crf : Int32
+  /// WebP lossy quality: 0..100 (100 = highest).
+  webp_quality : Int32
 }
 
 ///|
@@ -27,8 +31,10 @@ pub fn Options::default() -> Options {
     svg_burst_frames: 8,
     svg: true,
     mp4: true,
+    webp: false,
     mp4_bg: "black",
     mp4_crf: 20,
+    webp_quality: 85,
   }
 }
 
@@ -84,6 +90,7 @@ pub fn Options::from_lookup(
   let fps = int_in("FILM_FPS", 1, 240, o.fps)
   let burst = int_in("FILM_SVG_BURST", 1, 1000, o.svg_burst_frames)
   let crf = int_in("FILM_MP4_CRF", 0, 51, o.mp4_crf)
+  let webp_quality = int_in("FILM_WEBP_QUALITY", 0, 100, o.webp_quality)
   let scale = match val("FILM_SCALE") {
     None => o.scale
     Some(s) => {
@@ -96,23 +103,25 @@ pub fn Options::from_lookup(
       x
     }
   }
-  let (svg, mp4) = match val("FILM_FORMATS") {
-    None => (o.svg, o.mp4)
+  let (svg, mp4, webp) = match val("FILM_FORMATS") {
+    None => (o.svg, o.mp4, o.webp)
     Some(s) => {
       let mut svg = false
       let mut mp4 = false
+      let mut webp = false
       for part in s.split(",") {
         match part.trim(chars=" ").to_owned() {
           "svg" => svg = true
           "mp4" => mp4 = true
+          "webp" => webp = true
           p =>
             raise BadOption(
               "FILM_FORMATS",
-              "unknown format \"\{p}\" (use svg, mp4 or svg,mp4)",
+              "unknown format \"\{p}\" (use svg, mp4, webp or a comma list)",
             )
         }
       }
-      (svg, mp4)
+      (svg, mp4, webp)
     }
   }
   let bg = match val("FILM_MP4_BG") {
@@ -121,7 +130,12 @@ pub fn Options::from_lookup(
       // The value is spliced into an ffmpeg filter, so allow colour names,
       // #rrggbb and 0xrrggbb[@alpha] only.
       for c in s {
-        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' || c == '@' || c == '.'
+        let ok = (c >= 'a' && c <= 'z') ||
+          (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') ||
+          c == '#' ||
+          c == '@' ||
+          c == '.'
         if !ok {
           raise BadOption(
             "FILM_MP4_BG",
@@ -132,5 +146,15 @@ pub fn Options::from_lookup(
       s
     }
   }
-  { fps, scale, svg_burst_frames: burst, svg, mp4, mp4_bg: bg, mp4_crf: crf, }
+  {
+    fps,
+    scale,
+    svg_burst_frames: burst,
+    svg,
+    mp4,
+    webp,
+    mp4_bg: bg,
+    mp4_crf: crf,
+    webp_quality,
+  }
 }

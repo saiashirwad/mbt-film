@@ -30,11 +30,13 @@ pub fn Camera::hide_cursor(Self) -> Unit
 pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String, options? : Options) -> Self
 pub fn Camera::options(Self) -> Options
 pub fn Camera::point_at(Self, String, click? : Bool) -> Unit raise
+pub fn Camera::point_xy(Self, Double, Double, click? : Bool) -> Unit
 pub fn Camera::reel(Self) -> @Film.Reel
 pub fn Camera::snap(Self, String, hold? : Double, fade? : Double) -> Unit raise
 pub fn Camera::tick(Self, fps? : Int32) -> Unit raise
 pub fn Camera::to_mp4(Self, String) -> Unit raise
 pub fn Camera::to_svg(Self) -> String
+pub fn Camera::to_webp(Self, String) -> Unit raise
 pub fn Camera::type_(Self, String, String) -> Unit raise
 pub fn Camera::write(Self, String) -> Array[String] raise
 
@@ -44,8 +46,10 @@ pub(all) struct Options {
   svg_burst_frames : Int32
   svg : Bool
   mp4 : Bool
+  webp : Bool
   mp4_bg : String
   mp4_crf : Int32
+  webp_quality : Int32
 }
 pub fn Options::default() -> Self
 pub fn Options::from_env() -> Self raise FilmError

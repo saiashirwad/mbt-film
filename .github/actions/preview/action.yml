@@ -5,9 +5,15 @@ inputs:
   svg:
     description: Path to the SVG (optional; skipped when empty or the file does not exist, e.g. FILM_FORMATS=mp4).
     default: ""
+  webp:
+    description: Path to the animated WebP (optional; embedded inline when present).
+    default: ""
   mp4:
     description: Path to the MP4 (optional; skipped when empty or the file does not exist, e.g. FILM_FORMATS=svg).
     default: ""
+  name:
+    description: File stem on the previews branch (e.g. demo or states) so multiple previews in one PR do not overwrite each other.
+    default: preview
   branch:
     description: Branch that stores previews.
     default: film-previews
@@ -55,6 +61,7 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: |
           ${{ inputs.svg }}
+          ${{ inputs.webp }}
           ${{ inputs.mp4 }}
         if-no-files-found: error
 
@@ -70,7 +77,9 @@ runs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         BRANCH: ${{ inputs.branch }}
         TITLE: ${{ inputs.comment-title }}
+        NAME: ${{ inputs.name }}
         SVG: ${{ inputs.svg }}
+        WEBP: ${{ inputs.webp }}
         MP4: ${{ inputs.mp4 }}
         SHARP: ${{ steps.sharp.outputs.line }}
       run: |
@@ -79,9 +88,10 @@ runs:
           exit 0
         fi
         [ -f "$SVG" ] || SVG=""
+        [ -f "$WEBP" ] || WEBP=""
         [ -f "$MP4" ] || MP4=""
-        if [ -z "$SVG" ] && [ -z "$MP4" ]; then
-          echo "::error::Neither the SVG nor the MP4 exists: nothing to publish."
+        if [ -z "$SVG" ] && [ -z "$WEBP" ] && [ -z "$MP4" ]; then
+          echo "::error::Neither SVG, WebP, nor MP4 exists: nothing to publish."
           exit 1
         fi
         short=${SHA:0:7}
@@ -97,13 +107,14 @@ runs:
           git -C "$pub" remote add origin "$url"
         fi
         mkdir -p "$pub/$dir"
-        [ -n "$SVG" ] && cp "$SVG" "$pub/$dir/preview.svg"
-        [ -n "$MP4" ] && cp "$MP4" "$pub/$dir/preview.mp4"
+        [ -n "$SVG" ] && cp "$SVG" "$pub/$dir/$NAME.svg"
+        [ -n "$WEBP" ] && cp "$WEBP" "$pub/$dir/$NAME.webp"
+        [ -n "$MP4" ] && cp "$MP4" "$pub/$dir/$NAME.mp4"
         cd "$pub"
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git add "$dir"
-        git commit -q -m "film preview: PR #$PR $short" || echo "nothing new to commit"
+        git commit -q -m "film preview: PR #$PR $short ($NAME)" || echo "nothing new to commit"
         for i in 1 2 3; do
           git push -q origin "$BRANCH" && break
           git pull -q --rebase origin "$BRANCH"
@@ -113,9 +124,16 @@ runs:
           echo "<!-- film-preview:$TITLE -->"
           echo "### $TITLE"
           echo
-          [ -n "$SVG" ] && { echo "![$TITLE]($base/preview.svg?sanitize=true)"; echo; }
+          if [ -n "$WEBP" ]; then
+            echo "![$TITLE]($base/$NAME.webp)"
+            echo
+          elif [ -n "$SVG" ]; then
+            echo "![$TITLE]($base/$NAME.svg?sanitize=true)"
+            echo
+          fi
           links="commit \`$short\` | [workflow run]($RUN_URL)"
-          [ -n "$MP4" ] && links="[Download MP4](https://github.com/$REPO/raw/$BRANCH/$dir/preview.mp4) | $links"
+          [ -n "$SVG" ] && [ -n "$WEBP" ] && links="[SVG]($base/$NAME.svg?sanitize=true) | $links"
+          [ -n "$MP4" ] && links="[Download MP4](https://github.com/$REPO/raw/$BRANCH/$dir/$NAME.mp4) | $links"
           echo "$links"
           [ -n "$SHARP" ] && { echo; echo "$SHARP"; }
         } > "$RUNNER_TEMP/body.md"

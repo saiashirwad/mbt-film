@@ -77,6 +77,19 @@ pub fn Camera::point_at(
 }
 
 ///|
+/// Move the drawn cursor to an explicit point `(x, y)` in window coordinates
+/// (top-left origin, in points). Useful for smooth cursor sweeps and drags.
+pub fn Camera::point_xy(
+  self : Camera,
+  x : Double,
+  y : Double,
+  click~ : Bool = false,
+) -> Unit {
+  self.cursor = Some((x, y))
+  self.pending_click = click
+}
+
+///|
 /// Point at `testid` with a click ring, then really click it.
 pub fn Camera::click(self : Camera, testid : String) -> Unit raise {
   self.point_at(testid, click=true)
@@ -252,7 +265,175 @@ pub fn Camera::write(self : Camera, base : String) -> Array[String] raise {
     self.to_mp4(path)
     written.push(path)
   }
+  if self.options.webp {
+    let path = "\{base}.webp"
+    self.to_webp(path)
+    written.push(path)
+  }
   written
+}
+
+///|
+/// Encode the reel as an animated WebP using `img2webp` (preferred, with
+/// per-frame millisecond durations) or `ffmpeg -c:v libwebp_anim` as fallback.
+pub fn Camera::to_webp(self : Camera, path : String) -> Unit raise {
+  let fps = self.options.fps
+  let bg = self.options.mp4_bg
+  let quality = self.options.webp_quality
+  let reel = self.reel
+  let schedule = reel.video_frames(fps)
+  if schedule.is_empty() {
+    raise EncodeFailed("reel has no frames")
+  }
+  let (w, h) = reel.video_size()
+  let dir = "\{path}.frames"
+  let fm = @Foundation.NSFileManager::default_manager()
+  if fm.file_exists_at_path(dir) {
+    fm.remove_item_at_path(dir) catch {
+      _ => raise EncodeFailed("cannot clear \{dir}")
+    }
+  }
+  fm.create_directory_at_path_with_intermediate_directories(dir, true) catch {
+    _ => raise EncodeFailed("cannot create \{dir}")
+  }
+  defer remove_quietly(fm, dir)
+
+  match find_tool("IMG2WEBP", "img2webp") {
+    Some(img2webp) => {
+      let args : Array[String] = ["-loop", "0"]
+      let ffmpeg_opt = find_ffmpeg()
+      for entry in schedule {
+        let (idx, repeat) = entry
+        let src = "\{dir}/src\{idx}.png"
+        let raw = reel.frames[idx].png
+        let data = @Foundation.NSData::from_bytes(raw)
+        if !data.write_to_file(src) {
+          raise EncodeFailed("cannot write \{src}")
+        }
+        let frame_path = match @Film.png_size(raw) {
+          Some((fw, fh)) if fw == w && fh == h => src
+          _ =>
+            match ffmpeg_opt {
+              Some(ff) => {
+                let padded = "\{dir}/pad\{idx}.png"
+                let filter = "pad=\{w}:\{h}:(\{w}-iw)/2:\{h}-ih:color=\{bg}"
+                run_task(ff, [
+                  "-nostdin", "-y", "-loglevel", "error", "-i", src, "-vf", filter,
+                  "-frames:v", "1", padded,
+                ])
+                padded
+              }
+              None => src
+            }
+        }
+        let mut ms = (repeat.to_double() * 1000.0 / fps.to_double() + 0.5)
+          .floor()
+          .to_int()
+        if ms < 10 {
+          ms = 10
+        }
+        args.push("-d")
+        args.push(ms.to_string())
+        args.push("-lossy")
+        args.push("-q")
+        args.push(quality.to_string())
+        args.push(frame_path)
+      }
+      args.push("-o")
+      args.push(path)
+      run_task(img2webp, args)
+    }
+    None => {
+      guard find_ffmpeg() is Some(ffmpeg) else { raise FfmpegNotFound }
+      let mut seq = 0
+      for entry in schedule {
+        let (idx, repeat) = entry
+        let src = "\{dir}/src\{idx}.png"
+        let data = @Foundation.NSData::from_bytes(reel.frames[idx].png)
+        if !data.write_to_file(src) {
+          raise EncodeFailed("cannot write \{src}")
+        }
+        for _ in 0..<repeat {
+          let name = "\{dir}/\{pad6(seq)}.png"
+          fm.create_symbolic_link_at_path_with_destination_path(
+            name,
+            "src\{idx}.png",
+          ) catch {
+            _ => raise EncodeFailed("cannot link \{name}")
+          }
+          seq += 1
+        }
+      }
+      let filter = "pad=\{w}:\{h}:(\{w}-iw)/2:\{h}-ih:color=\{bg}"
+      run_task(ffmpeg, [
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-framerate",
+        fps.to_string(),
+        "-i",
+        "\{dir}/%06d.png",
+        "-vf",
+        filter,
+        "-c:v",
+        "libwebp_anim",
+        "-lossless",
+        "0",
+        "-quality",
+        quality.to_string(),
+        "-loop",
+        "0",
+        path,
+      ])
+    }
+  }
+}
+
+///|
+fn run_task(exe : String, args : Array[String]) -> Unit raise {
+  let task = @Foundation.NSTask::new()
+  task.set_executable_url(Some(@Foundation.NSURL::file_path(exe)))
+  task.set_arguments(
+    Some(
+      @Foundation.NSArrayOf::from_array(
+        args.map(a => @Foundation.NSString::from_view(a)),
+      ),
+    ),
+  )
+  task.launch_and_return_error() catch {
+    _ => raise EncodeFailed("cannot launch \{exe}")
+  }
+  task.wait_until_exit()
+  let status = task.termination_status()
+  if status != 0 {
+    raise EncodeFailed("\{exe} exited with status \{status}")
+  }
+}
+
+///|
+fn find_tool(env_var : String, bin_name : String) -> String? {
+  let fm = @Foundation.NSFileManager::default_manager()
+  let env = @Foundation.NSProcessInfo::process_info().environment()
+  let candidates : Array[String] = []
+  if env.get_str(env_var) is Some(p) && !p.is_empty() {
+    candidates.push(p.to_string())
+  }
+  candidates.push("/opt/homebrew/bin/\{bin_name}")
+  candidates.push("/usr/local/bin/\{bin_name}")
+  if env.get_str("PATH") is Some(path) {
+    for dir in path.to_string().split(":") {
+      if !dir.is_empty() {
+        candidates.push("\{dir}/\{bin_name}")
+      }
+    }
+  }
+  for c in candidates {
+    if fm.is_executable_file_at_path(c) {
+      return Some(c)
+    }
+  }
+  None
 }
 
 ///|
@@ -297,6 +478,7 @@ fn encode(
   }
   let filter = "pad=\{w}:\{h}:(\{w}-iw)/2:\{h}-ih:color=\{bg},format=yuv420p"
   let args = [
+    "-nostdin",
     "-y",
     "-loglevel",
     "error",
