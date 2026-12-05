@@ -1,0 +1,123 @@
+name: Film preview
+description: Publish a film SVG (and optional MP4) to a previews branch and keep one sticky PR comment up to date.
+
+inputs:
+  svg:
+    description: Path to the SVG.
+    required: true
+  mp4:
+    description: Path to the MP4 (optional).
+    default: ""
+  branch:
+    description: Branch that stores previews.
+    default: film-previews
+  comment-title:
+    description: Heading of the PR comment.
+    default: Film preview
+  sharp-min:
+    description: Minimum pixels per displayed point for every frame in the SVG.
+    default: "2"
+  sharp-mode:
+    description: "fail (job fails when below sharp-min, after commenting), warn, or off."
+    default: fail
+  artifact-name:
+    description: Name of the uploaded artifact.
+    default: film
+  github-token:
+    description: Token with contents and pull-requests write.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Sharpness check
+      id: sharp
+      if: inputs.sharp-mode != 'off'
+      shell: bash
+      env:
+        SVG: ${{ inputs.svg }}
+        MIN: ${{ inputs.sharp-min }}
+      run: |
+        rc=0
+        line=$(moon run - -- "$SVG" --min "$MIN" < "$GITHUB_ACTION_PATH/../../../scripts/check_sharp.mbtx" | tail -1) || rc=$?
+        echo "$line"
+        echo "line=$line" >> "$GITHUB_OUTPUT"
+        echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ inputs.svg }}
+          ${{ inputs.mp4 }}
+
+    - name: Publish and comment
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        SHA: ${{ github.event.pull_request.head.sha }}
+        FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        REPO: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        BRANCH: ${{ inputs.branch }}
+        TITLE: ${{ inputs.comment-title }}
+        SVG: ${{ inputs.svg }}
+        MP4: ${{ inputs.mp4 }}
+        SHARP: ${{ steps.sharp.outputs.line }}
+      run: |
+        if [ "$FORK" = "true" ]; then
+          echo "PR from a fork: read-only token, skipping publish and comment."
+          exit 0
+        fi
+        short=${SHA:0:7}
+        dir="pr-$PR/$short"
+        pub="$RUNNER_TEMP/pub"
+        url="https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
+        rm -rf "$pub"
+        if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
+          git clone -q --depth 1 --branch "$BRANCH" "$url" "$pub"
+        else
+          git init -q "$pub"
+          git -C "$pub" checkout -q --orphan "$BRANCH"
+          git -C "$pub" remote add origin "$url"
+        fi
+        mkdir -p "$pub/$dir"
+        cp "$SVG" "$pub/$dir/preview.svg"
+        [ -n "$MP4" ] && cp "$MP4" "$pub/$dir/preview.mp4"
+        cd "$pub"
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add "$dir"
+        git commit -q -m "film preview: PR #$PR $short" || echo "nothing new to commit"
+        for i in 1 2 3; do
+          git push -q origin "$BRANCH" && break
+          git pull -q --rebase origin "$BRANCH"
+        done
+        base="https://raw.githubusercontent.com/$REPO/$BRANCH/$dir"
+        {
+          echo "<!-- film-preview:$TITLE -->"
+          echo "### $TITLE"
+          echo
+          echo "![$TITLE]($base/preview.svg?sanitize=true)"
+          echo
+          links="commit \`$short\` | [workflow run]($RUN_URL)"
+          [ -n "$MP4" ] && links="[Download MP4](https://github.com/$REPO/raw/$BRANCH/$dir/preview.mp4) | $links"
+          echo "$links"
+          [ -n "$SHARP" ] && { echo; echo "$SHARP"; }
+        } > "$RUNNER_TEMP/body.md"
+        marker="<!-- film-preview:$TITLE -->"
+        id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+        fi
+
+    - name: Enforce sharpness
+      if: inputs.sharp-mode == 'fail' && steps.sharp.outputs.rc != '0'
+      shell: bash
+      run: |
+        echo "::error::Frames are below the required sharpness: ${{ steps.sharp.outputs.line }}"
+        exit 1

@@ -1,0 +1,144 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+}
+----
+
+///|
+/// Sharpness check for film SVGs: every embedded PNG must have at least
+/// `min` pixels per displayed point (default 2).
+///   moon run scripts/check_sharp.mbtx -- docs/demo.svg [--min 2] [--warn]
+/// Prints one summary line, `sharp: ok|FAIL N frames, min ratio R`; exits 1
+/// on failure unless `--warn` is given.
+
+///|
+fn b64val(c : Char) -> Int {
+  let n = c.to_int()
+  if n >= 'A'.to_int() && n <= 'Z'.to_int() {
+    n - 'A'.to_int()
+  } else if n >= 'a'.to_int() && n <= 'z'.to_int() {
+    n - 'a'.to_int() + 26
+  } else if n >= '0'.to_int() && n <= '9'.to_int() {
+    n - '0'.to_int() + 52
+  } else if c == '+' {
+    62
+  } else if c == '/' {
+    63
+  } else {
+    -1
+  }
+}
+
+///|
+/// Decode the first 32 base64 chars (24 bytes: PNG signature + IHDR header).
+fn png_width(b64 : String) -> Int? {
+  let bytes : Array[Int] = []
+  let mut acc = 0
+  let mut bits = 0
+  let mut i = 0
+  for c in b64 {
+    if i >= 32 {
+      break
+    }
+    i += 1
+    let v = b64val(c)
+    if v < 0 {
+      return None
+    }
+    acc = acc * 64 + v
+    bits += 6
+    if bits >= 8 {
+      bits -= 8
+      let div = 1 << bits
+      bytes.push(acc / div)
+      acc = acc % div
+    }
+  }
+  if bytes.length() < 20 || bytes[0] != 0x89 || bytes[1] != 0x50 {
+    return None
+  }
+  Some(bytes[16] * 16777216 + bytes[17] * 65536 + bytes[18] * 256 + bytes[19])
+}
+
+///|
+fn attr(tag : String, name : String) -> String? {
+  let key = " \{name}=\""
+  match tag.find(key) {
+    Some(i) => {
+      let rest = tag[i + key.length():].to_owned()
+      match rest.find("\"") {
+        Some(j) => Some(rest[:j].to_owned())
+        None => None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  let mut path = ""
+  let mut min = 2.0
+  let mut warn = false
+  let mut i = 1
+  while i < args.length() {
+    match args[i] {
+      "--warn" => warn = true
+      "--min" => {
+        i += 1
+        min = @string.parse_double(args[i]) catch { _ => 2.0 }
+      }
+      "--" => ()
+      a => if path.is_empty() { path = a }
+    }
+    i += 1
+  }
+  if path.is_empty() {
+    println("usage: check_sharp.mbtx <svg> [--min 2] [--warn]")
+    @env.exit(2)
+  }
+  let svg = @fs.read_text(path)
+  let mut frames = 0
+  let mut worst = 1.0e9
+  let mut start = 0
+  while svg[start:].find("<image ") is Some(k) {
+    let at = start + k
+    let tail = svg[at:].to_owned()
+    let end = match tail.find(">") {
+      Some(e) => e
+      None => tail.length()
+    }
+    let tag = tail[:end].to_owned()
+    start = at + 7
+    let w = match attr(tag, "width") {
+      Some(s) => @string.parse_double(s) catch { _ => 0.0 }
+      None => 0.0
+    }
+    let marker = "base64,"
+    guard tag.find(marker) is Some(m) else { continue }
+    let b64 = tag[m + marker.length():].to_owned()
+    guard png_width(b64) is Some(px) else { continue }
+    if w <= 0.0 {
+      continue
+    }
+    frames += 1
+    let ratio = px.to_double() / w
+    if ratio < worst {
+      worst = ratio
+    }
+  }
+  if frames == 0 {
+    println("sharp: FAIL no PNG frames found in \{path}")
+    @env.exit(if warn { 0 } else { 1 })
+  }
+  let ok = worst + 0.001 >= min
+  let shown = (worst * 100.0).round() / 100.0
+  println("sharp: \{if ok { "ok" } else { "FAIL" }} \{frames} frames, min \{shown}x (need \{min}x)")
+  if !ok && !warn {
+    @env.exit(1)
+  }
+}

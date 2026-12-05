@@ -1,0 +1,32 @@
+# Copy to .github/workflows/film-preview.yml and set the record step.
+name: film-preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: write        # push to the film-previews branch
+  pull-requests: write   # sticky PR comment
+
+concurrency:
+  group: film-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  film:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: saiashirwad/mbt-film/.github/actions/setup@main   # pin a commit SHA in real use
+
+      - name: Record
+        run: moon run your-recorder   # TODO: must write docs/demo.svg (and optionally docs/demo.mp4)
+
+      - uses: saiashirwad/mbt-film/.github/actions/preview@main
+        with:
+          svg: docs/demo.svg
+          mp4: docs/demo.mp4   # optional

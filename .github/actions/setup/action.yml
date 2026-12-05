@@ -1,0 +1,75 @@
+name: Film setup
+description: Install a pinned MoonBit toolchain and a static arm64 ffmpeg on a macOS runner, both cached.
+
+inputs:
+  moon-version:
+    description: >
+      MoonBit version to require (as printed by `moon version`). The installer
+      can only fetch "latest", so a cache miss installs latest and fails if it
+      is not this version. Bump this deliberately.
+    default: "0.1.20261126"
+  ffmpeg:
+    description: Install a static ffmpeg and export FFMPEG.
+    default: "true"
+  ffmpeg-url:
+    description: URL of a static macOS arm64 ffmpeg zip.
+    default: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip
+  ffmpeg-sha256:
+    description: Expected sha256 of the zip. Mismatch fails the job.
+    default: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+
+runs:
+  using: composite
+  steps:
+    - name: Cache MoonBit
+      id: moon-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.moon
+        key: moon-${{ runner.os }}-${{ runner.arch }}-${{ inputs.moon-version }}
+
+    - name: Install MoonBit
+      if: steps.moon-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+
+    - name: Check MoonBit version
+      shell: bash
+      env:
+        WANT: ${{ inputs.moon-version }}
+      run: |
+        echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+        got=$("$HOME/.moon/bin/moon" version | head -1)
+        echo "$got"
+        case "$got" in
+          "moon $WANT "*) ;;
+          *) echo "::error::MoonBit is '$got' but moon-version is '$WANT'. The installer only serves latest; bump moon-version."; exit 1 ;;
+        esac
+
+    - name: Cache ffmpeg
+      id: ff-cache
+      if: inputs.ffmpeg == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/film-ffmpeg
+        key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ffmpeg-sha256 }}
+
+    - name: Install ffmpeg
+      if: inputs.ffmpeg == 'true'
+      shell: bash
+      env:
+        URL: ${{ inputs.ffmpeg-url }}
+        SHA: ${{ inputs.ffmpeg-sha256 }}
+      run: |
+        dir="$HOME/.cache/film-ffmpeg"
+        if [ ! -x "$dir/ffmpeg" ]; then
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/ffmpeg.zip" "$URL"
+          echo "$SHA  $dir/ffmpeg.zip" | shasum -a 256 -c -
+          unzip -oq "$dir/ffmpeg.zip" -d "$dir"
+          rm "$dir/ffmpeg.zip"
+          chmod +x "$dir/ffmpeg"
+        fi
+        "$dir/ffmpeg" -hide_banner -encoders | grep -q libx264 || { echo "::error::ffmpeg lacks libx264"; exit 1; }
+        "$dir/ffmpeg" -version | head -1
+        echo "FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"

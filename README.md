@@ -45,6 +45,15 @@ cam.to_mp4("docs/demo.mp4")
 - MP4: every tick is kept. Key frames are held for `hold` seconds. Crossfades and the drawn cursor are not rendered (v1: hard cuts, no cursor). Frames are bottom-center padded onto the largest frame's size (rounded up to even), black by default (`bg~`).
 - Needs `ffmpeg`: `$FFMPEG`, `/opt/homebrew/bin`, `/usr/local/bin`, then `$PATH`. If it is missing `to_mp4` raises `FilmError::FfmpegNotFound`.
 
+## Use in CI
+
+Copy [`templates/film-preview.yml`](templates/film-preview.yml) to `.github/workflows/`, set your record command, done. Every PR gets one sticky comment with the animated SVG and an MP4 link.
+
+- `.github/actions/setup`: installs MoonBit (cached, version-checked against `moon-version`) and a checksum-pinned static arm64 ffmpeg (cached, exported as `$FFMPEG`). Inputs: `moon-version`, `ffmpeg` (default `true`), `ffmpeg-url`, `ffmpeg-sha256`.
+- `.github/actions/preview`: pushes the files to `film-previews` under `pr-<n>/<sha7>/`, upserts the comment, uploads an artifact, and checks every frame is at least 2x sharp (`scripts/check_sharp.mbtx`; `sharp-mode: fail|warn|off`). Inputs: `svg`, `mp4`, `branch`, `comment-title`, `sharp-min`, `sharp-mode`, `github-token`.
+- Needs `permissions: contents: write, pull-requests: write`. Fork PRs get a read-only token, so publishing is skipped with a log line.
+- MoonBit's installer only serves `latest`, so `moon-version` is enforced, not fetched: a cache miss installs latest and fails if it differs. Bump the input when that happens.
+
 ## API
 
 `Film`
