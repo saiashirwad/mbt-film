@@ -125,7 +125,12 @@ pub fn Camera::snap(
   hold~ : Double = 1.5,
   fade~ : Double = 0.35,
 ) -> Unit raise {
-  let png = capture_png(self.surface, self.options.scale)
+  let png = capture_png(
+    self.surface,
+    self.options.scale,
+    self.cursor,
+    self.pending_click,
+  )
   if png.length() == 0 {
     raise CaptureFailed(name)
   }
@@ -134,8 +139,8 @@ pub fn Camera::snap(
     png,
     hold,
     fade,
-    cursor: self.cursor,
-    click: self.pending_click,
+    cursor: None,
+    click: false,
     tick: false,
   })
   self.pending_click = false
@@ -151,14 +156,11 @@ pub fn Camera::tick(self : Camera, fps? : Int32) -> Unit raise {
     Some(f) => f
     None => self.options.fps
   }
-  let png = capture_png(self.surface, self.options.scale)
+  let png = capture_png(self.surface, self.options.scale, self.cursor, false)
   if png.length() == 0 {
     raise CaptureFailed("tick")
   }
-  match self.cursor {
-    Some(c) => self.reel.tick(png, fps~, cursor=c)
-    None => self.reel.tick(png, fps~)
-  }
+  self.reel.tick(png, fps~)
 }
 
 ///|
@@ -545,10 +547,59 @@ fn find_ffmpeg() -> String? {
 }
 
 ///|
+fn draw_cursor_on_rep(
+  rep : @AppKit.NSBitmapImageRep,
+  height : Double,
+  x : Double,
+  y : Double,
+  click : Bool,
+) -> Unit {
+  guard @AppKit.NSGraphicsContext::graphics_context_with_bitmap_image_rep(rep)
+    is Some(ctx) else {
+    return
+  }
+  @AppKit.NSGraphicsContext::save_graphics_state_cls()
+  @AppKit.NSGraphicsContext::set_current_context(Some(ctx))
+  let by = height - y
+
+  if click {
+    let ring = @AppKit.NSBezierPath::bezier_path_with_oval_in_rect(
+      @CoreFoundation.CGRect::new(x - 11.0, by - 11.0, 22.0, 22.0),
+    )
+    ring.set_line_width(1.6)
+    @AppKit.NSColor::color_with_srgb_red(1.0, green=1.0, blue=1.0, alpha=0.55).set_stroke()
+    ring.stroke()
+  }
+
+  // Classic macOS pointer arrow with tip at (x, by) in bottom-left coordinates.
+  let arrow = @AppKit.NSBezierPath::bezier_path()
+  arrow.move_to_point(@CoreFoundation.CGPoint::new(x, by))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x, by - 16.0))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x + 4.2, by - 12.2))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x + 7.4, by - 18.8))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x + 9.8, by - 17.6))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x + 6.6, by - 11.0))
+  arrow.line_to_point(@CoreFoundation.CGPoint::new(x + 11.8, by - 11.0))
+  arrow.close_path()
+  arrow.set_line_width(1.4)
+  @AppKit.NSColor::color_with_srgb_red(0.07, green=0.07, blue=0.08, alpha=1.0).set_fill()
+  arrow.fill()
+  @AppKit.NSColor::white_color().set_stroke()
+  arrow.stroke()
+
+  @AppKit.NSGraphicsContext::restore_graphics_state_cls()
+}
+
+///|
 /// Render the window content into a bitmap of `scale` pixels per point and
 /// encode it as PNG. The bitmap is allocated here instead of asking the view
 /// for one, because the view would size it by the window's backing scale.
-fn capture_png(surface : @UiAppKit.AppKitSurface, scale : Double) -> Bytes {
+fn capture_png(
+  surface : @UiAppKit.AppKitSurface,
+  scale : Double,
+  cursor : (Double, Double)?,
+  click : Bool,
+) -> Bytes {
   guard surface.window().content_view() is Some(content) else { return b"" }
   content.layout_subtree_if_needed()
   let bounds = content.bounds()
@@ -575,6 +626,9 @@ fn capture_png(surface : @UiAppKit.AppKitSurface, scale : Double) -> Bytes {
   rep.as_nsimagerep().set_size(bounds.size)
   sharpen_layers(content, scale)
   content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
+  if cursor is Some((cx, cy)) {
+    draw_cursor_on_rep(rep, bounds.size.height, cx, cy, click)
+  }
   match
     rep.representation_using_type(
       @AppKit.NSBitmapImageFileType::png(),

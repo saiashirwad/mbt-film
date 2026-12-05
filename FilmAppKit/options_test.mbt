@@ -9,7 +9,7 @@ test "defaults when nothing is set" {
   inspect(o.fps, content="30")
   inspect(o.scale, content="2")
   inspect(o.svg_burst_frames, content="8")
-  inspect((o.svg, o.mp4, o.webp), content="(true, true, false)")
+  inspect((o.svg, o.mp4, o.webp), content="(false, true, true)")
   inspect(o.mp4_bg, content="black")
   inspect(o.mp4_crf, content="20")
   inspect(o.webp_quality, content="85")

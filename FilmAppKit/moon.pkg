@@ -4,6 +4,7 @@ import {
   "saiashirwad/film/Film",
   "opraying/ui-native/UiAppKit",
   "opraying/objc2/Foundation",
+  "opraying/objc2/CoreFoundation",
   "opraying/objc2/AppKit",
   "opraying/objc2/QuartzCore",
 }

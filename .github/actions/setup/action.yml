@@ -11,6 +11,9 @@ inputs:
   ffmpeg:
     description: Install a static ffmpeg and export FFMPEG.
     default: "true"
+  webp:
+    description: Ensure img2webp (webp) is installed for animated WebP output.
+    default: "true"
   ffmpeg-url:
     description: URL of a static macOS arm64 ffmpeg zip.
     default: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip
@@ -73,3 +76,10 @@ runs:
         "$dir/ffmpeg" -hide_banner -encoders | grep -q libx264 || { echo "::error::ffmpeg lacks libx264"; exit 1; }
         "$dir/ffmpeg" -version | head -1
         echo "FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"
+
+    - name: Ensure img2webp
+      if: inputs.webp == 'true'
+      shell: bash
+      run: |
+        command -v img2webp >/dev/null || brew install -q webp
+        img2webp -version | head -1
