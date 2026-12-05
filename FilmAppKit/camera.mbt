@@ -4,6 +4,8 @@ pub suberror FilmError {
   NoView(String)
   CaptureFailed(String)
   ActionFailed(String)
+  FfmpegNotFound
+  EncodeFailed(String)
 }
 
 ///|
@@ -12,6 +14,11 @@ pub impl Show for FilmError with fn output(self, logger) {
     NoView(id) => logger.write_string("no view with testid \{id}")
     CaptureFailed(name) => logger.write_string("capture failed for \{name}")
     ActionFailed(what) => logger.write_string("action failed: \{what}")
+    FfmpegNotFound =>
+      logger.write_string(
+        "ffmpeg not found: install it (brew install ffmpeg) or set FFMPEG=/path/to/ffmpeg",
+      )
+    EncodeFailed(why) => logger.write_string("mp4 encode failed: \{why}")
   }
 }
 
@@ -104,8 +111,24 @@ pub fn Camera::snap(
     fade,
     cursor: self.cursor,
     click: self.pending_click,
+    tick: false,
   })
   self.pending_click = false
+}
+
+///|
+/// Capture one frame on a fake clock: it lasts `1/fps` seconds in the
+/// output, however long the capture really took. Call it in a loop (step the
+/// UI, `flush`, `tick`) to record a smooth burst; ticks use the current cursor.
+pub fn Camera::tick(self : Camera, fps~ : Int32 = 30) -> Unit raise {
+  let png = capture_png(self.surface)
+  if png.length() == 0 {
+    raise CaptureFailed("tick")
+  }
+  match self.cursor {
+    Some(c) => self.reel.tick(png, fps~, cursor=c)
+    None => self.reel.tick(png, fps~)
+  }
 }
 
 ///|
@@ -116,6 +139,147 @@ pub fn Camera::reel(self : Camera) -> @Film.Reel {
 ///|
 pub fn Camera::to_svg(self : Camera) -> String {
   self.reel.to_svg()
+}
+
+///|
+/// Encode the reel as H.264 MP4 with ffmpeg (found via `$FFMPEG`, Homebrew
+/// paths, then `$PATH`). Key frames are held, ticks play at `fps`, and every
+/// frame is bottom-center padded onto a `bg` canvas like the SVG. Crossfades
+/// and the drawn cursor are not rendered in video.
+pub fn Camera::to_mp4(
+  self : Camera,
+  path : String,
+  fps~ : Int32 = 30,
+  bg~ : String = "black",
+) -> Unit raise {
+  guard find_ffmpeg() is Some(ffmpeg) else { raise FfmpegNotFound }
+  let reel = self.reel
+  let schedule = reel.video_frames(fps)
+  if schedule.is_empty() {
+    raise EncodeFailed("reel has no frames")
+  }
+  let (w, h) = reel.video_size()
+  // Frames go to a scratch dir as 000000.png, 000001.png, ... (symlinks to
+  // each unique PNG) so ffmpeg reads a plain image sequence: no stdin pipe to
+  // deadlock or SIGPIPE.
+  let dir = "\{path}.frames"
+  let fm = @Foundation.NSFileManager::default_manager()
+  if fm.file_exists_at_path(dir) {
+    fm.remove_item_at_path(dir) catch {
+      _ => raise EncodeFailed("cannot clear \{dir}")
+    }
+  }
+  fm.create_directory_at_path_with_intermediate_directories(dir, true) catch {
+    _ => raise EncodeFailed("cannot create \{dir}")
+  }
+  defer remove_quietly(fm, dir)
+  encode(fm, ffmpeg, dir, path, schedule, reel, fps, w, h, bg)
+}
+
+///|
+fn remove_quietly(fm : @Foundation.NSFileManager, path : String) -> Unit {
+  fm.remove_item_at_path(path) catch {
+    _ => ()
+  }
+}
+
+///|
+fn encode(
+  fm : @Foundation.NSFileManager,
+  ffmpeg : String,
+  dir : String,
+  path : String,
+  schedule : Array[(Int32, Int32)],
+  reel : @Film.Reel,
+  fps : Int32,
+  w : Int32,
+  h : Int32,
+  bg : String,
+) -> Unit raise {
+  let mut seq = 0
+  for entry in schedule {
+    let (idx, repeat) = entry
+    let src = "\{dir}/src\{idx}.png"
+    let data = @Foundation.NSData::from_bytes(reel.frames[idx].png)
+    if !data.write_to_file(src) {
+      raise EncodeFailed("cannot write \{src}")
+    }
+    for _ in 0..<repeat {
+      let name = "\{dir}/\{pad6(seq)}.png"
+      fm.create_symbolic_link_at_path_with_destination_path(
+        name,
+        "src\{idx}.png",
+      ) catch {
+        _ => raise EncodeFailed("cannot link \{name}")
+      }
+      seq += 1
+    }
+  }
+  let filter = "pad=\{w}:\{h}:(\{w}-iw)/2:\{h}-ih:color=\{bg},format=yuv420p"
+  let args = [
+    "-y",
+    "-loglevel",
+    "error",
+    "-framerate",
+    fps.to_string(),
+    "-i",
+    "\{dir}/%06d.png",
+    "-vf",
+    filter,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "20",
+    "-movflags",
+    "+faststart",
+    path,
+  ]
+  let task = @Foundation.NSTask::new()
+  task.set_executable_url(Some(@Foundation.NSURL::file_path(ffmpeg)))
+  task.set_arguments(
+    Some(
+      @Foundation.NSArrayOf::from_array(
+        args.map(a => @Foundation.NSString::from_view(a)),
+      ),
+    ),
+  )
+  task.launch_and_return_error() catch {
+    _ => raise EncodeFailed("cannot launch \{ffmpeg}")
+  }
+  task.wait_until_exit()
+  let status = task.termination_status()
+  if status != 0 {
+    raise EncodeFailed("ffmpeg exited with status \{status}")
+  }
+}
+
+///|
+fn pad6(n : Int32) -> String {
+  let s = n.to_string()
+  "\{"0".repeat(6 - s.length())}\{s}"
+}
+
+///|
+/// `$FFMPEG`, then Homebrew's two prefixes, then each `$PATH` entry.
+fn find_ffmpeg() -> String? {
+  let fm = @Foundation.NSFileManager::default_manager()
+  let env = @Foundation.NSProcessInfo::process_info().environment()
+  let candidates : Array[String] = []
+  if env.get_str("FFMPEG") is Some(p) {
+    candidates.push(p.to_string())
+  }
+  candidates.push("/opt/homebrew/bin/ffmpeg")
+  candidates.push("/usr/local/bin/ffmpeg")
+  if env.get_str("PATH") is Some(p) {
+    for dir in p.to_string().split(":") {
+      if dir.length() > 0 {
+        candidates.push("\{dir}/ffmpeg")
+      }
+    }
+  }
+  candidates.iter().find_first(c => fm.is_executable_file_at_path(c))
 }
 
 ///|

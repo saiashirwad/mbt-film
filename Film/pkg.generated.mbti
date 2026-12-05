@@ -2,6 +2,8 @@
 package "saiashirwad/film/Film"
 
 // Values
+pub const BURST_SVG_FRAMES : Int32 = 8
+
 pub fn png_size(Bytes) -> (Int32, Int32)?
 
 // Errors
@@ -14,6 +16,7 @@ pub(all) struct Frame {
   fade : Double
   cursor : (Double, Double)?
   click : Bool
+  tick : Bool
 }
 
 pub struct Reel {
@@ -24,7 +27,10 @@ pub struct Reel {
 pub fn Reel::new(title~ : String, scale? : Double) -> Self
 pub fn Reel::push(Self, Frame) -> Unit
 pub fn Reel::snap(Self, String, Bytes, hold? : Double, fade? : Double, cursor? : (Double, Double), click? : Bool) -> Unit
+pub fn Reel::tick(Self, Bytes, fps? : Int32, cursor? : (Double, Double)) -> Unit
 pub fn Reel::to_svg(Self) -> String
+pub fn Reel::video_frames(Self, Int32) -> Array[(Int32, Int32)]
+pub fn Reel::video_size(Self) -> (Int32, Int32)
 
 // Type aliases
 

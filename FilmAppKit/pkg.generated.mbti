@@ -13,6 +13,8 @@ pub suberror FilmError {
   NoView(String)
   CaptureFailed(String)
   ActionFailed(String)
+  FfmpegNotFound
+  EncodeFailed(String)
 }
 pub impl Show for FilmError
 
@@ -26,6 +28,8 @@ pub fn Camera::new(@UiAppKit.AppKitSurface, title~ : String) -> Self
 pub fn Camera::point_at(Self, String, click? : Bool) -> Unit raise
 pub fn Camera::reel(Self) -> @Film.Reel
 pub fn Camera::snap(Self, String, hold? : Double, fade? : Double) -> Unit raise
+pub fn Camera::tick(Self, fps? : Int32) -> Unit raise
+pub fn Camera::to_mp4(Self, String, fps? : Int32, bg? : String) -> Unit raise
 pub fn Camera::to_svg(Self) -> String
 pub fn Camera::type_(Self, String, String) -> Unit raise
 

@@ -93,3 +93,110 @@ test "frames align bottom-center and cursor follows the offset" {
   )
   inspect(svg.contains("class=\"ring\""), content="true")
 }
+
+///|
+fn burst_reel(ticks : Int32) -> @Film.Reel {
+  let r = @Film.Reel::new(title="t")
+  r.snap("start", tiny_png, hold=1.0, fade=0.5)
+  for _ in 0..<ticks {
+    r.tick(tiny_png, fps=30)
+  }
+  r.snap("end", tiny_png, hold=1.0, fade=0.5)
+  r
+}
+
+///|
+fn count_images(svg : String) -> Int32 {
+  svg.split("<image ").count() - 1
+}
+
+///|
+test "tick frames are 1/fps long with no fade" {
+  let r = burst_reel(3)
+  inspect(r.frames[1].tick, content="true")
+  inspect(r.frames[1].fade, content="0")
+  inspect(r.frames[0].tick, content="false")
+  assert_true((r.frames[1].hold - 1.0 / 30.0).abs() < 1.0e-9)
+}
+
+///|
+test "short burst is kept whole, long burst is subsampled to 8" {
+  inspect(count_images(burst_reel(5).to_svg()), content="7")
+  inspect(count_images(burst_reel(8).to_svg()), content="10")
+  inspect(count_images(burst_reel(132).to_svg()), content="10")
+}
+
+///|
+test "subsampled burst keeps its real duration and hard cuts" {
+  // start 1s + burst 60/30 = 2s + end (0.5 fade + 1s) + 0.5 wrap = 5s
+  let svg = burst_reel(60).to_svg()
+  inspect(svg.contains("animation:a0 5s linear infinite"), content="true")
+  // ticks have no fade: the burst starts at 1s, and each of the 8 samples
+  // holds 2s/8 = 0.25s, so sample 2 hard-cuts in at 1.25s (25%)
+  inspect(
+    svg.contains("@keyframes a2{0%{opacity:0}25%{opacity:0}25.001%{opacity:1}"),
+    content="true",
+  )
+}
+
+///|
+test "snap-only reels are unchanged by burst support" {
+  inspect(count_images(two_frames().to_svg()), content="2")
+  inspect(
+    two_frames().to_svg().contains("@keyframes a0{0%{opacity:1}37.5%"),
+    content="true",
+  )
+}
+
+///|
+test "video_frames repeats key frames hold*fps and ticks once" {
+  let r = burst_reel(10)
+  // frames: start(30 repeats), 10 ticks (1 each), end(30)
+  let v = r.video_frames(30)
+  inspect(v.length(), content="12")
+  assert_true(v[0] == (0, 30))
+  assert_true(v[1] == (1, 1))
+  assert_true(v[10] == (10, 1))
+  assert_true(v[11] == (11, 30))
+  let mut total = 0
+  for p in v {
+    total += p.1
+  }
+  inspect(total, content="70")
+}
+
+///|
+test "video_frames resamples ticks recorded at another fps" {
+  let r = @Film.Reel::new(title="t")
+  for _ in 0..<60 {
+    r.tick(tiny_png, fps=60)
+  }
+  // 1 second at 60fps -> 30 frames at 30fps, every other tick is dropped
+  let v = r.video_frames(30)
+  inspect(v.length(), content="30")
+  let mut total = 0
+  for p in v {
+    total += p.1
+  }
+  inspect(total, content="30")
+  // and the reverse: 15fps ticks played at 30fps repeat twice
+  let r2 = @Film.Reel::new(title="t")
+  for _ in 0..<15 {
+    r2.tick(tiny_png, fps=15)
+  }
+  let v2 = r2.video_frames(30)
+  inspect(v2.length(), content="15")
+  assert_true(v2[0] == (0, 2))
+}
+
+///|
+test "video_size is the largest frame rounded up to even" {
+  let r = @Film.Reel::new(title="t")
+  r.snap("a", tiny_png)
+  r.snap("b", tall_png)
+  assert_true(r.video_size() == (512, 512))
+  let odd = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x01\x01\x00\x00\x00\x65"
+  let r2 = @Film.Reel::new(title="t")
+  r2.snap("o", odd)
+  assert_true(r2.video_size() == (258, 102))
+}

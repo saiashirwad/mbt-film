@@ -8,6 +8,9 @@ pub(all) struct Frame {
   fade : Double
   cursor : (Double, Double)?
   click : Bool
+  /// A fake-clock tick: `hold` is one tick's duration, `fade` is 0. Runs of
+  /// consecutive ticks form a burst. Key frames (`snap`) have `tick=false`.
+  tick : Bool
 }
 
 ///|
@@ -40,7 +43,105 @@ pub fn Reel::snap(
   cursor? : (Double, Double),
   click~ : Bool = false,
 ) -> Unit {
-  self.push({ name, png, hold, fade, cursor, click, })
+  self.push({ name, png, hold, fade, cursor, click, tick: false, })
+}
+
+///|
+/// Append one fake-clock tick lasting `1/fps` seconds, with no crossfade.
+/// Consecutive ticks form a burst: the SVG shows at most `BURST_SVG_FRAMES`
+/// evenly spaced samples of it (hard cuts) over the burst's real duration,
+/// while video output keeps every tick.
+pub fn Reel::tick(
+  self : Reel,
+  png : Bytes,
+  fps~ : Int32 = 30,
+  cursor? : (Double, Double),
+) -> Unit {
+  let fps = if fps < 1 { 1 } else { fps }
+  self.push({
+    name: "tick",
+    png,
+    hold: 1.0 / fps.to_double(),
+    fade: 0.0,
+    cursor,
+    click: false,
+    tick: true,
+  })
+}
+
+///|
+/// At most this many frames of one burst are kept in the SVG.
+pub const BURST_SVG_FRAMES : Int32 = 8
+
+///|
+/// Frames as the SVG draws them: key frames unchanged; each burst replaced by
+/// up to `BURST_SVG_FRAMES` evenly spaced ticks whose holds add up to the
+/// burst's real duration.
+fn svg_frames(frames : Array[Frame]) -> Array[Frame] {
+  let out : Array[Frame] = []
+  let mut i = 0
+  while i < frames.length() {
+    if !frames[i].tick {
+      out.push(frames[i])
+      i += 1
+      continue
+    }
+    let mut j = i
+    let mut total = 0.0
+    while j < frames.length() && frames[j].tick {
+      total += frames[j].hold
+      j += 1
+    }
+    let n = j - i
+    let k = if n < BURST_SVG_FRAMES { n } else { BURST_SVG_FRAMES }
+    for s in 0..<k {
+      out.push({ ..frames[i + s * n / k], hold: total / k.to_double(), })
+    }
+    i = j
+  }
+  out
+}
+
+///|
+/// Canvas size in pixels for video: the largest frame, rounded up to even
+/// (yuv420p needs even dimensions).
+pub fn Reel::video_size(self : Reel) -> (Int32, Int32) {
+  let mut w = 0
+  let mut h = 0
+  for f in self.frames {
+    if png_size(f.png) is Some((pw, ph)) {
+      if pw > w {
+        w = pw
+      }
+      if ph > h {
+        h = ph
+      }
+    }
+  }
+  (w + w % 2, h + h % 2)
+}
+
+///|
+/// Expand the reel into a constant-`fps` video schedule: `(frame index,
+/// repeat count)` pairs in order. Every frame (key or tick) occupies its real
+/// time span, snapped to the frame grid, so ticks recorded at another fps are
+/// resampled and total length stays within a frame of the reel's. Crossfades
+/// are not rendered: video v1 hard-cuts at each frame's hold (fade time is
+/// dropped). Frames that round to zero repeats are skipped.
+pub fn Reel::video_frames(self : Reel, fps : Int32) -> Array[(Int32, Int32)] {
+  let out : Array[(Int32, Int32)] = []
+  let rate = fps.to_double()
+  let mut t = 0.0
+  let mut slot = 0
+  for i, f in self.frames {
+    t += f.hold
+    let end = (t * rate + 0.5).floor().to_int()
+    if end > slot {
+      out.push((i, end - slot))
+      slot = end
+    }
+  }
+  out
 }
 
 ///|
@@ -119,7 +220,17 @@ fn timeline(frames : Array[Frame]) -> Timeline {
     t = u + f.hold
     done.push(t)
   }
-  let wrap = if frames.length() > 1 { frames[0].fade } else { 0.0 }
+  // A first frame without a fade still needs a sliver of wrap so the loop
+  // restart is a distinct keyframe stop.
+  let wrap = if frames.length() > 1 {
+    if frames[0].fade > 0.0 {
+      frames[0].fade
+    } else {
+      EPS
+    }
+  } else {
+    0.0
+  }
   { start, full, done, total: t + wrap, }
 }
 
@@ -161,8 +272,13 @@ fn frame_keyframes(tl : Timeline, i : Int32, n : Int32) -> String {
     stops.push("100%{opacity:1}")
   } else {
     stops.push("0%{opacity:0}")
-    op(tl.start[i], 0)
-    op(tl.full[i], 1)
+    if tl.full[i] > tl.start[i] {
+      op(tl.start[i], 0)
+      op(tl.full[i], 1)
+    } else {
+      // no fade (a tick): hard cut in
+      step(tl.full[i], 1)
+    }
     if i < n - 1 {
       step(tl.full[i + 1], 0)
       stops.push("100%{opacity:0}")
@@ -262,7 +378,7 @@ fn ring_keyframes(tl : Timeline, clicks : Array[Int32]) -> String {
 /// Render the reel. Frames are bottom-center aligned on a canvas big enough
 /// for the largest one; the cursor is a vector arrow gliding between targets.
 pub fn Reel::to_svg(self : Reel) -> String {
-  let frames = self.frames
+  let frames = svg_frames(self.frames)
   let n = frames.length()
   let sizes : Array[(Double, Double)] = frames.map(f => {
     let (pw, ph) = match png_size(f.png) {
