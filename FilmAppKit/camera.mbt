@@ -29,7 +29,8 @@ pub impl Show for FilmError with fn output(self, logger) {
 /// Records an `AppKitSurface` into a `@Film.Reel`. The drawn cursor is
 /// separate from the real UI: it only moves when you tell it to.
 pub struct Camera {
-  priv surface : @UiAppKit.AppKitSurface
+  priv surface : @UiAppKit.AppKitSurface?
+  priv capture : (Double, (Double, Double)?, Bool) -> Bytes
   priv options : Options
   priv reel : @Film.Reel
   priv mut cursor : (Double, Double)?
@@ -47,7 +48,45 @@ pub fn Camera::new(
   options~ : Options = Options::default(),
 ) -> Camera {
   {
-    surface,
+    surface: Some(surface),
+    capture: (scale, cursor, click) => {
+      capture_png(surface, scale, cursor, click)
+    },
+    options,
+    reel: @Film.Reel::new(
+      title~,
+      scale=options.scale,
+      burst_frames=options.svg_burst_frames,
+    ),
+    cursor: None,
+    pending_click: false,
+  }
+}
+
+///|
+/// A camera over any renderer instead of an `AppKitSurface`, for example a
+/// Core Animation layer tree frozen at a chosen time. The scene is
+/// `size` points; for every `snap` / `tick` the camera allocates an RGBA
+/// bitmap of `size * options.scale` pixels (its size set in points, so drawing
+/// is scaled) and calls `draw(rep)`, then adds the cursor and encodes PNG.
+/// `draw` typically fetches `NSGraphicsContext::graphics_context_with_bitmap_image_rep(rep)`
+/// and renders into its CGContext. There is no view tree, so `point_at`,
+/// `click` and `type_` raise; drive the cursor with `point_xy`.
+pub fn Camera::from_renderer(
+  size~ : (Double, Double),
+  draw : (@AppKit.NSBitmapImageRep) -> Unit raise,
+  title~ : String,
+  options~ : Options = Options::default(),
+) -> Camera {
+  {
+    surface: None,
+    capture: (scale, cursor, click) => {
+      guard new_rep(size.0, size.1, scale) is Some(rep) else { return b"" }
+      draw(rep) catch {
+        _ => return b""
+      }
+      finish_png(rep, size.1, cursor, click)
+    },
     options,
     reel: @Film.Reel::new(
       title~,
@@ -67,7 +106,8 @@ pub fn Camera::point_at(
   testid : String,
   click~ : Bool = false,
 ) -> Unit raise {
-  match view_center(self.surface, testid) {
+  guard self.surface is Some(surface) else { raise NoView(testid) }
+  match view_center(surface, testid) {
     Some(p) => {
       self.cursor = Some(p)
       self.pending_click = click
@@ -93,7 +133,8 @@ pub fn Camera::point_xy(
 /// Point at `testid` with a click ring, then really click it.
 pub fn Camera::click(self : Camera, testid : String) -> Unit raise {
   self.point_at(testid, click=true)
-  if !self.surface.click_testid(testid) {
+  guard self.surface is Some(surface) else { raise NoView(testid) }
+  if !surface.click_testid(testid) {
     raise ActionFailed("click \{testid}")
   }
 }
@@ -105,7 +146,8 @@ pub fn Camera::type_(
   testid : String,
   text : String,
 ) -> Unit raise {
-  if !self.surface.edit_testid(testid, text) {
+  guard self.surface is Some(surface) else { raise NoView(testid) }
+  if !surface.edit_testid(testid, text) {
     raise ActionFailed("type into \{testid}")
   }
 }
@@ -125,12 +167,7 @@ pub fn Camera::snap(
   hold~ : Double = 1.5,
   fade~ : Double = 0.35,
 ) -> Unit raise {
-  let png = capture_png(
-    self.surface,
-    self.options.scale,
-    self.cursor,
-    self.pending_click,
-  )
+  let png = (self.capture)(self.options.scale, self.cursor, self.pending_click)
   if png.length() == 0 {
     raise CaptureFailed(name)
   }
@@ -150,13 +187,18 @@ pub fn Camera::snap(
 /// Capture one frame on a fake clock: it lasts `1/fps` seconds in the
 /// output, however long the capture really took. `fps` defaults to
 /// `options.fps`. Call it in a loop (step the UI, `flush`, `tick`) to record
-/// a smooth burst, or use `burst`. Ticks use the current cursor.
-pub fn Camera::tick(self : Camera, fps? : Int32) -> Unit raise {
+/// a smooth burst, or use `burst`. Ticks use the current cursor, with a click
+/// ring when `click` is true.
+pub fn Camera::tick(
+  self : Camera,
+  fps? : Int32,
+  click~ : Bool = false,
+) -> Unit raise {
   let fps = match fps {
     Some(f) => f
     None => self.options.fps
   }
-  let png = capture_png(self.surface, self.options.scale, self.cursor, false)
+  let png = (self.capture)(self.options.scale, self.cursor, click)
   if png.length() == 0 {
     raise CaptureFailed("tick")
   }
@@ -603,14 +645,31 @@ fn capture_png(
   guard surface.window().content_view() is Some(content) else { return b"" }
   content.layout_subtree_if_needed()
   let bounds = content.bounds()
-  if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
+  guard new_rep(bounds.size.width, bounds.size.height, scale) is Some(rep) else {
     return b""
   }
-  guard @AppKit.ns_device_rgb_color_space() is Some(rgb) else { return b"" }
+  sharpen_layers(content, scale)
+  content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
+  finish_png(rep, bounds.size.height, cursor, click)
+}
+
+///|
+/// An empty RGBA bitmap for a `width` x `height` point scene at `scale`
+/// pixels per point. The bitmap is allocated here instead of asking the view
+/// for one, because the view would size it by the window's backing scale.
+fn new_rep(
+  width : Double,
+  height : Double,
+  scale : Double,
+) -> @AppKit.NSBitmapImageRep? {
+  if width <= 0.0 || height <= 0.0 {
+    return None
+  }
+  guard @AppKit.ns_device_rgb_color_space() is Some(rgb) else { return None }
   guard @AppKit.NSBitmapImageRep::new_with_bitmap_data_planes(
       b"", // NULL: AppKit allocates the pixels
-      pixels_wide=@Film.pixel_extent(bounds.size.width, scale),
-      pixels_high=@Film.pixel_extent(bounds.size.height, scale),
+      pixels_wide=@Film.pixel_extent(width, scale),
+      pixels_high=@Film.pixel_extent(height, scale),
       bits_per_sample=8L,
       samples_per_pixel=4L,
       has_alpha=true,
@@ -620,14 +679,22 @@ fn capture_png(
       bits_per_pixel=0L,
     )
     is Some(rep) else {
-    return b""
+    return None
   }
   // Size in points: drawing into the rep is scaled by pixels / size.
-  rep.as_nsimagerep().set_size(bounds.size)
-  sharpen_layers(content, scale)
-  content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
+  rep.as_nsimagerep().set_size(@CoreFoundation.CGSize::new(width, height))
+  Some(rep)
+}
+
+///|
+fn finish_png(
+  rep : @AppKit.NSBitmapImageRep,
+  height : Double,
+  cursor : (Double, Double)?,
+  click : Bool,
+) -> Bytes {
   if cursor is Some((cx, cy)) {
-    draw_cursor_on_rep(rep, bounds.size.height, cx, cy, click)
+    draw_cursor_on_rep(rep, height, cx, cy, click)
   }
   match
     rep.representation_using_type(
